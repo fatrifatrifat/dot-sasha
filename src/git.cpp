@@ -123,9 +123,10 @@ Hex repo::write_directory(const fs::path &directory) const {
 
   const SHA1_ID folder_hash = git::sha1_hash(std::span{folder_binary});
   const auto hex = git::to_hex(folder_hash);
-  create_object_off_hex(hex, folder_binary, OBJECT_PATH_);
-  const std::string str(hex.begin(), hex.end());
-  std::cout << "Folder hash: " << str << std::endl;
+  if (create_object_off_hex(hex, folder_binary, OBJECT_PATH_)) {
+    const std::string str(hex.begin(), hex.end());
+    std::cout << "Folder hash: " << str << std::endl;
+  }
 
   return hex;
 }
