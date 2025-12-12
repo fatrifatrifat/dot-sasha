@@ -3,7 +3,15 @@
 
 repo::repo(const fs::path &project)
     : PROJECT_PATH_(project), GIT_PATH_(PROJECT_PATH_ / ".rifat"),
-      OBJECT_PATH_(GIT_PATH_ / "objects"), REF_PATH_(GIT_PATH_ / "refs") {}
+      OBJECT_PATH_(GIT_PATH_ / "objects"), REF_PATH_(GIT_PATH_ / "refs") {
+  std::ifstream ignore_file(PROJECT_PATH_ / ".rifatignore");
+  if (ignore_file.is_open()) {
+    std::string buffer;
+    while (std::getline(ignore_file, buffer)) {
+      to_ignore_.insert(buffer);
+    }
+  }
+}
 
 void repo::init(std::string_view author) const {
   for (const auto &e : fs::directory_iterator(PROJECT_PATH_)) {
@@ -22,35 +30,28 @@ void repo::init(std::string_view author) const {
 }
 
 void repo::commit(std::string_view message, std::string_view author) const {
-  const std::optional<Hex> tree_hex = write_directory(PROJECT_PATH_);
-  const std::optional<SHA1_ID> head_hash = get_head_id();
-  if (tree_hex.has_value()) {
-    const auto &hex = tree_hex.value();
+  const Hex tree_hex = write_directory(PROJECT_PATH_);
+  const std::optional<Hex> head_hex = get_head_id();
 
-    std::stringstream sstrm;
-    sstrm << "Tree: " << hex << std::endl;
-    sstrm << "Author: " << author << std::endl;
-    sstrm << "Message: " << message << std::endl;
-    if (head_hash.has_value()) {
-      const auto head_hex = git::to_hex(head_hash.value());
-      sstrm << "Previous: " << head_hex << std::endl;
-    }
-    const std::string commit_text = sstrm.str();
-    Data data(commit_text.begin(), commit_text.end());
+  std::stringstream sstrm;
+  sstrm << "Tree: " << tree_hex << std::endl;
+  sstrm << "Author: " << author << std::endl;
+  sstrm << "Message: " << message << std::endl;
+  if (head_hex.has_value()) {
+    sstrm << "Previous: " << head_hex.value() << std::endl;
+  }
+  const std::string commit_text = sstrm.str();
+  Data data(commit_text.begin(), commit_text.end());
 
-    CompressedBinary compressed = git::compress_data(std::move(data));
-    const SHA1_ID commit_hash = git::sha1_hash(std::span{compressed});
-    if (!create_object_off_hex(git::to_hex(commit_hash), compressed,
-                               REF_PATH_)) {
-      std::cout << "Not committed: Nothing changed in this commit" << std::endl;
-      return;
-    }
-
-    std::ofstream ofile(GIT_PATH_ / "HEAD");
-    ofile.write(reinterpret_cast<char *>(compressed.data()), compressed.size());
+  CompressedBinary compressed = git::compress_data(std::move(data));
+  const SHA1_ID commit_hash = git::sha1_hash(std::span{compressed});
+  if (!create_object_off_hex(git::to_hex(commit_hash), compressed, REF_PATH_)) {
+    std::cout << "Not committed: Nothing changed in this commit" << std::endl;
     return;
   }
-  std::cout << "Not committed: Nothing changed in this commit" << std::endl;
+
+  std::ofstream ofile(GIT_PATH_ / "HEAD");
+  ofile.write(reinterpret_cast<char *>(compressed.data()), compressed.size());
 }
 
 void repo::print_head() const {
@@ -85,8 +86,7 @@ bool repo::create_object_off_hex(std::string_view hex,
   return true;
 }
 
-std::optional<Hex> repo::write_directory(const fs::path &directory) const {
-  bool changes_made = false;
+Hex repo::write_directory(const fs::path &directory) const {
   std::vector<Hex> ids;
 
   for (const auto &e : fs::directory_iterator(directory)) {
@@ -94,14 +94,12 @@ std::optional<Hex> repo::write_directory(const fs::path &directory) const {
     const auto &name = path.filename();
 
     if (e.is_directory()) {
-      if (name == ".rifat" || name == "build" || name == ".cache" ||
-          name == ".sasha" || name == ".vscode")
+      if (to_ignore_.find(name) != to_ignore_.end()) {
         continue;
+      }
 
       const auto id = write_directory(path);
-      if (id.has_value()) {
-        ids.push_back(id.value());
-      }
+      ids.push_back(id);
     } else {
       std::ifstream file(path, std::ios::ate);
       const std::streamsize size = file.tellg();
@@ -111,62 +109,28 @@ std::optional<Hex> repo::write_directory(const fs::path &directory) const {
       data.resize(size);
       file.read(reinterpret_cast<char *>(data.data()), size);
       const std::string hex = git::to_hex(git::sha1_hash(std::span{data}));
-      if (create_object_off_hex(hex, data, OBJECT_PATH_)) {
-        changes_made = true;
-        ids.push_back(std::move(hex));
-      }
-
-      // std::ifstream file(path, std::ios::binary | std::ios::ate);
-      // const std::streamsize size = file.tellg();
-      // CompressedBinary data;
-
-      // file.seekg(0, std::ios::beg);
-      // data.resize(size);
-      // file.read(reinterpret_cast<char *>(data.data()), size);
-
-      // const CompressedBinary compressed =
-      // git::compress_data(std::move(data)); SHA1_ID hash =
-      // git::sha1_hash(std::span{compressed}); bool changed_file =
-      //     create_object_off_hash(hash, compressed, objects_path);
-      // changes_made |= changed_file;
-      // ids.push_back(std::move(hash));
+      create_object_off_hex(hex, data, OBJECT_PATH_);
+      ids.push_back(std::move(hex));
     }
   }
 
   Data folder_binary;
   for (const auto &hex : ids) {
-    const fs::path object_path =
-        OBJECT_PATH_ / hex.substr(0, 2) / hex.substr(2, hex.size() - 2);
-
-    for (const auto c : object_path.string())
+    for (const auto c : hex)
       folder_binary.push_back(c);
+    folder_binary.push_back('\n');
   }
 
-  // CompressedBinary compressed = git::compress_data(std::move(folder_binary));
-  // const SHA1_ID folder_hash = git::sha1_hash(std::span{compressed});
-  // changes_made |= create_object_off_hash(folder_hash, compressed,
-  // objects_path); if (changes_made) {
-  //   const auto hex = git::to_hex(folder_hash);
-  //   const std::string str(hex.begin(), hex.end());
-  //   std::cout << "Folder hash: " << str << std::endl;
-
-  //   return std::make_optional(folder_hash);
-  // }
   const SHA1_ID folder_hash = git::sha1_hash(std::span{folder_binary});
-  if (!folder_binary.empty()) {
-    const auto hex = git::to_hex(folder_hash);
-    changes_made |= create_object_off_hex(hex, folder_binary, OBJECT_PATH_);
-    if (changes_made) {
-      const std::string str(hex.begin(), hex.end());
-      std::cout << "Folder hash: " << str << std::endl;
+  const auto hex = git::to_hex(folder_hash);
+  create_object_off_hex(hex, folder_binary, OBJECT_PATH_);
+  const std::string str(hex.begin(), hex.end());
+  std::cout << "Folder hash: " << str << std::endl;
 
-      return std::make_optional(hex);
-    }
-  }
-  return std::nullopt;
+  return hex;
 }
 
-std::optional<SHA1_ID> repo::get_head_id() const {
+std::optional<Hex> repo::get_head_id() const {
   std::ifstream ifile(GIT_PATH_ / "HEAD", std::ios::binary | std::ios::ate);
   if (!ifile.is_open()) {
     return std::nullopt;
@@ -178,5 +142,5 @@ std::optional<SHA1_ID> repo::get_head_id() const {
   Data data;
   data.resize(size);
   ifile.read(reinterpret_cast<char *>(data.data()), size);
-  return std::make_optional(git::sha1_hash(std::span{data}));
+  return std::make_optional(git::to_hex(git::sha1_hash(std::span{data})));
 }

@@ -2,6 +2,7 @@
 #include "helper.h"
 #include <filesystem>
 #include <optional>
+#include <unordered_set>
 
 namespace fs = std::filesystem;
 
@@ -13,9 +14,9 @@ using Hex = std::string;
 class repo {
 private:
   bool create_object_off_hex(std::string_view hex, const CompressedBinary &data,
-                              const fs::path &path) const;
-  std::optional<Hex> write_directory(const fs::path &directory) const;
-  std::optional<SHA1_ID> get_head_id() const;
+                             const fs::path &path) const;
+  Hex write_directory(const fs::path &directory) const;
+  std::optional<Hex> get_head_id() const;
 
 public:
   repo(const fs::path &project);
@@ -30,4 +31,6 @@ private:
   fs::path GIT_PATH_;
   fs::path OBJECT_PATH_;
   fs::path REF_PATH_;
+
+  mutable std::unordered_set<std::string> to_ignore_;
 };
