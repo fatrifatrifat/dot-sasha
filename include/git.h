@@ -13,8 +13,9 @@ using Hex = std::string;
 
 class repo {
 private:
+  fs::path get_path_from_hex(std::string_view hex, const fs::path& root) const;
   bool create_object_off_hex(std::string_view hex, const CompressedBinary &data,
-                             const fs::path &path) const;
+                             const fs::path &path, bool do_exist_check = true) const;
   Hex write_directory(const fs::path &directory) const;
   std::optional<Hex> get_head_id() const;
 

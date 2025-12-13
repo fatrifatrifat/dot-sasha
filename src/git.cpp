@@ -32,6 +32,7 @@ void repo::init(std::string_view author) const {
 void repo::commit(std::string_view message, std::string_view author) const {
   const Hex tree_hex = write_directory(PROJECT_PATH_);
   const std::optional<Hex> head_hex = get_head_id();
+  bool same_commit = false;
 
   std::stringstream sstrm;
   sstrm << "Tree: " << tree_hex << std::endl;
@@ -39,13 +40,24 @@ void repo::commit(std::string_view message, std::string_view author) const {
   sstrm << "Message: " << message << std::endl;
   if (head_hex.has_value()) {
     sstrm << "Previous: " << head_hex.value() << std::endl;
+
+    const std::optional<Data> data =
+        git::decompress_file(PROJECT_PATH_ / "HEAD");
+    if (data.has_value()) {
+      const Hex last_tree(data->begin(), data->end());
+
+      same_commit =
+          last_tree.find(head_hex.value().c_str()) != std::string::npos;
+    }
   }
   const std::string commit_text = sstrm.str();
   Data data(commit_text.begin(), commit_text.end());
 
   CompressedBinary compressed = git::compress_data(std::move(data));
-  const SHA1_ID commit_hash = git::sha1_hash(std::span{compressed});
-  if (!create_object_off_hex(git::to_hex(commit_hash), compressed, REF_PATH_)) {
+  const Hex commit_hex = git::to_hex(git::sha1_hash(std::span{compressed}));
+
+  if (same_commit &&
+      !create_object_off_hex(commit_hex, compressed, REF_PATH_, false)) {
     std::cout << "Not committed: Nothing changed in this commit" << std::endl;
     return;
   }
@@ -55,32 +67,26 @@ void repo::commit(std::string_view message, std::string_view author) const {
 }
 
 void repo::print_head() const {
-  std::ifstream file(GIT_PATH_ / "HEAD", std::ios::binary | std::ios::ate);
-  if (!file.is_open()) {
-    std::cerr << "Error: Path doesn't exist";
+  const auto data = git::decompress_file(GIT_PATH_ / "HEAD");
+  if (!data.has_value()) {
     return;
   }
-  const std::streamsize size = file.tellg();
-  CompressedBinary data;
 
-  file.seekg(0, std::ios::beg);
-  data.resize(size);
-  file.read(reinterpret_cast<char *>(data.data()), size);
-  data = git::decompress_data(std::span{data});
-  std::cout << std::string(data.begin(), data.end()) << std::endl;
+  const Data &content = data.value();
+  std::cout << std::string(content.begin(), content.end()) << std::endl;
 }
 
 bool repo::create_object_off_hex(std::string_view hex,
                                  const CompressedBinary &data,
-                                 const fs::path &path) const {
-  const fs::path object_folder = path / hex.substr(0, 2);
-  const fs::path object_path = object_folder / hex.substr(2, hex.size() - 2);
-  if (fs::exists(object_path)) {
+                                 const fs::path &path,
+                                 bool do_exist_check) const {
+  const fs::path object_path = get_path_from_hex(hex, path);
+  if (do_exist_check && fs::exists(object_path)) {
     std::cout << "File already exists" << std::endl;
     return false;
   }
 
-  fs::create_directory(object_folder);
+  fs::create_directory(object_path.parent_path());
   std::ofstream ofile(object_path);
   ofile.write(reinterpret_cast<const char *>(data.data()), data.size());
   return true;
@@ -144,4 +150,9 @@ std::optional<Hex> repo::get_head_id() const {
   data.resize(size);
   ifile.read(reinterpret_cast<char *>(data.data()), size);
   return std::make_optional(git::to_hex(git::sha1_hash(std::span{data})));
+}
+
+fs::path repo::get_path_from_hex(std::string_view hex,
+                                 const fs::path &root) const {
+  return root / hex.substr(0, 2) / hex.substr(2);
 }
