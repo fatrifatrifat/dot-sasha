@@ -1,5 +1,8 @@
 #include "git.h"
+#include <algorithm>
 #include <fstream>
+#include <functional>
+#include <numeric>
 
 repo::repo(const fs::path &project)
     : PROJECT_PATH_(project), GIT_PATH_(PROJECT_PATH_ / ".rifat"),
@@ -111,23 +114,32 @@ Hex repo::write_directory(const fs::path &directory) const {
       data.resize(size);
       file.read(reinterpret_cast<char *>(data.data()), size);
       const std::string hex = git::to_hex(git::sha1_hash(std::span{data}));
-      create_object_off_hex(hex, data, OBJECT_PATH_);
+      create_object_off_hex(hex, git::compress_data(std::move(data)),
+                            OBJECT_PATH_);
       ids.push_back(std::move(hex));
     }
   }
 
   Data folder_binary;
+  const size_t bytes =
+      std::transform_reduce(ids.begin(), ids.end(), size_t{0}, std::plus<>{},
+                            [](const std::string &s) { return s.size(); });
+
+  folder_binary.resize(bytes + ids.size());
+  auto *out = folder_binary.data();
   for (const auto &hex : ids) {
-    for (const auto c : hex)
-      folder_binary.push_back(c);
-    folder_binary.push_back('\n');
+    out = std::ranges::copy(hex, out).out;
+    *out++ = static_cast<unsigned char>('\n');
   }
 
   const SHA1_ID folder_hash = git::sha1_hash(std::span{folder_binary});
   const auto hex = git::to_hex(folder_hash);
-  if (create_object_off_hex(hex, folder_binary, OBJECT_PATH_)) {
+  if (create_object_off_hex(hex, git::compress_data(std::move(folder_binary)),
+                            OBJECT_PATH_)) {
     const std::string str(hex.begin(), hex.end());
-    std::cerr << "Folder hash: " << str << std::endl;
+    std::cout << "Folder hash: " << str << std::endl;
+  } else {
+    std::cout << "Folder already exists\n";
   }
 
   return hex;
