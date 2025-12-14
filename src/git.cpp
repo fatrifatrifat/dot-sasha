@@ -18,7 +18,7 @@ void repo::init(std::string_view author) const {
     if (!fs::is_directory(e.path()))
       continue;
     if (e.path().filename() == ".rifat") {
-      std::cout << ".rifat folder already created\n";
+      std::cerr << ".rifat folder already created\n";
       return;
     }
   }
@@ -32,7 +32,6 @@ void repo::init(std::string_view author) const {
 void repo::commit(std::string_view message, std::string_view author) const {
   const Hex tree_hex = write_directory(PROJECT_PATH_);
   const std::optional<Hex> head_hex = get_head_id();
-  bool same_commit = false;
 
   std::stringstream sstrm;
   sstrm << "Tree: " << tree_hex << std::endl;
@@ -41,13 +40,15 @@ void repo::commit(std::string_view message, std::string_view author) const {
   if (head_hex.has_value()) {
     sstrm << "Previous: " << head_hex.value() << std::endl;
 
-    const std::optional<Data> data =
-        git::decompress_file(PROJECT_PATH_ / "HEAD");
+    const std::optional<Data> data = git::decompress_file(GIT_PATH_ / "HEAD");
     if (data.has_value()) {
       const Hex last_tree(data->begin(), data->end());
 
-      same_commit =
-          last_tree.find(head_hex.value().c_str()) != std::string::npos;
+      if (last_tree.find(tree_hex.c_str()) != std::string::npos) {
+        std::cerr << "Not committed: Nothing changed in this commit"
+                  << std::endl;
+        return;
+      }
     }
   }
   const std::string commit_text = sstrm.str();
@@ -56,12 +57,7 @@ void repo::commit(std::string_view message, std::string_view author) const {
   CompressedBinary compressed = git::compress_data(std::move(data));
   const Hex commit_hex = git::to_hex(git::sha1_hash(std::span{compressed}));
 
-  if (same_commit &&
-      !create_object_off_hex(commit_hex, compressed, REF_PATH_, false)) {
-    std::cout << "Not committed: Nothing changed in this commit" << std::endl;
-    return;
-  }
-
+  create_object_off_hex(commit_hex, compressed, REF_PATH_, false);
   std::ofstream ofile(GIT_PATH_ / "HEAD");
   ofile.write(reinterpret_cast<char *>(compressed.data()), compressed.size());
 }
@@ -82,7 +78,7 @@ bool repo::create_object_off_hex(std::string_view hex,
                                  bool do_exist_check) const {
   const fs::path object_path = get_path_from_hex(hex, path);
   if (do_exist_check && fs::exists(object_path)) {
-    std::cout << "File already exists" << std::endl;
+    std::cerr << "File already exists" << std::endl;
     return false;
   }
 
@@ -131,7 +127,7 @@ Hex repo::write_directory(const fs::path &directory) const {
   const auto hex = git::to_hex(folder_hash);
   if (create_object_off_hex(hex, folder_binary, OBJECT_PATH_)) {
     const std::string str(hex.begin(), hex.end());
-    std::cout << "Folder hash: " << str << std::endl;
+    std::cerr << "Folder hash: " << str << std::endl;
   }
 
   return hex;
