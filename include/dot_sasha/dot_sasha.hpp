@@ -1,0 +1,10 @@
+#pragma once
+#include <dot_sasha/algorithms/algorithms.hpp>
+#include <dot_sasha/app/app.hpp>
+#include <dot_sasha/core/core.hpp>
+#include <dot_sasha/index/index.hpp>
+#include <dot_sasha/objects/objects.hpp>
+#include <dot_sasha/plumbing/plumbing.hpp>
+#include <dot_sasha/porcelain/porcelain.hpp>
+#include <dot_sasha/refs/refs.hpp>
+#include <dot_sasha/storage/storage.hpp>
